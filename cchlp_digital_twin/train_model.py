@@ -72,7 +72,8 @@ def calculate_metrics(y_true, y_prob, threshold=0.5):
         auc = (np.sum(rank) - n_pos * (n_pos - 1) / 2) / (n_pos * n_neg)
         auc = 1.0 - auc  # Align with true-positive order
         
-    return acc, prec, rec, f1, auc
+    brier = float(np.mean((y_prob - y_true) ** 2))
+    return acc, prec, rec, f1, auc, brier
 
 # =========================================================================
 # 3. DATA PREPARATION & TRAINING LOOP
@@ -96,13 +97,14 @@ def train():
     X = df[feature_cols].values.astype(np.float32)
     y = df[target_col].values.astype(np.float32).reshape(-1, 1)
 
-    # 80/20 Train/Test Shuffle Split
     n_samples = len(X)
     indices = np.random.permutation(n_samples)
-    split_idx = int(n_samples * 0.8)
+    s1 = int(n_samples * 0.70)
+    s2 = int(n_samples * 0.85)
 
-    train_idx, test_idx = indices[:split_idx], indices[split_idx:]
+    train_idx, val_idx, test_idx = indices[:s1], indices[s1:s2], indices[s2:]
     X_train, y_train = X[train_idx], y[train_idx]
+    X_val, y_val = X[val_idx], y[val_idx]
     X_test, y_test = X[test_idx], y[test_idx]
 
     # Z-score standardization based strictly on training set statistics
@@ -110,6 +112,7 @@ def train():
     stds = np.std(X_train, axis=0) + 1e-7
 
     X_train_norm = (X_train - means) / stds
+    X_val_norm = (X_val - means) / stds
     X_test_norm = (X_test - means) / stds
 
     # Save normalization parameters for live inference
@@ -124,11 +127,12 @@ def train():
 
     # PyTorch DataLoaders
     train_dataset = TensorDataset(torch.from_numpy(X_train_norm), torch.from_numpy(y_train))
+    val_dataset = TensorDataset(torch.from_numpy(X_val_norm), torch.from_numpy(y_val))
     test_dataset = TensorDataset(torch.from_numpy(X_test_norm), torch.from_numpy(y_test))
 
-    train_loader = DataLoader(train_dataset, batch_size=128, shuffle=True)
+    train_loader = DataLoader(train_dataset, batch_size=256, shuffle=True)
+    val_loader = DataLoader(val_dataset, batch_size=512, shuffle=False)
     test_loader = DataLoader(test_dataset, batch_size=512, shuffle=False)
-
     # Instantiate Model, Loss, Optimizer
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     print(f"Training on device: {device}")
@@ -136,16 +140,19 @@ def train():
     model = DriverYieldingMLP(input_dim=8).to(device)
     criterion = nn.BCELoss()
     optimizer = optim.Adam(model.parameters(), lr=0.002, weight_decay=1e-4)
-    scheduler = optim.lr_scheduler.StepLR(optimizer, step_size=8, gamma=0.5)
+    scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=4)
 
-    epochs = 20
-    print(f"\nBeginning training for {epochs} epochs...")
-    print("-" * 72)
-    print(f"{'Epoch':<8}{'Train Loss':<14}{'Test Loss':<14}{'Test Acc':<12}{'Precision':<12}{'Recall':<10}{'AUC-ROC'}")
-    print("-" * 72)
+    epochs = 60
+    best_val_loss = float('inf')
+    patience_counter = 0
+    weights_path = os.path.join(dir_path, "driver_yielding_model.pth")
+
+    print(f"\nBeginning training for up to {epochs} epochs...")
+    print("-" * 82)
+    print(f"{'Epoch':<8}{'Train Loss':<13}{'Val Loss':<13}{'Val Acc':<11}{'AUC-ROC':<10}{'Brier'}")
+    print("-" * 82)
 
     for epoch in range(1, epochs + 1):
-        # Training Phase
         model.train()
         total_train_loss = 0.0
         for batch_x, batch_y in train_loader:
@@ -158,40 +165,63 @@ def train():
             total_train_loss += loss.item() * len(batch_x)
 
         avg_train_loss = total_train_loss / len(train_dataset)
-        scheduler.step()
 
-        # Validation Phase
         model.eval()
-        total_test_loss = 0.0
-        all_preds = []
-        all_targets = []
+        total_val_loss = 0.0
+        all_preds, all_targets = [], []
         with torch.no_grad():
-            for batch_x, batch_y in test_loader:
+            for batch_x, batch_y in val_loader:
                 batch_x, batch_y = batch_x.to(device), batch_y.to(device)
                 preds = model(batch_x)
                 loss = criterion(preds, batch_y)
-                total_test_loss += loss.item() * len(batch_x)
+                total_val_loss += loss.item() * len(batch_x)
                 all_preds.append(preds.cpu().numpy())
                 all_targets.append(batch_y.cpu().numpy())
 
-        avg_test_loss = total_test_loss / len(test_dataset)
-        y_pred_arr = np.vstack(all_preds).flatten()
-        y_true_arr = np.vstack(all_targets).flatten()
+        avg_val_loss = total_val_loss / len(val_dataset)
+        scheduler.step(avg_val_loss)
+        acc, prec, rec, f1, auc, brier = calculate_metrics(
+            np.vstack(all_targets).flatten(),
+            np.vstack(all_preds).flatten()
+        )
 
-        acc, prec, rec, f1, auc = calculate_metrics(y_true_arr, y_pred_arr)
+        if avg_val_loss < best_val_loss - 1e-5:
+            best_val_loss = avg_val_loss
+            patience_counter = 0
+            torch.save(model.state_dict(), weights_path)
+        else:
+            patience_counter += 1
 
-        if epoch % 2 == 0 or epoch == 1 or epoch == epochs:
-            print(f"{epoch:<8}{avg_train_loss:<14.4f}{avg_test_loss:<14.4f}{acc*100:<11.2f}%{prec*100:<11.2f}%{rec*100:<9.2f}%{auc:.4f}")
+        if epoch % 5 == 0 or epoch == 1:
+            print(f"{epoch:<8}{avg_train_loss:<13.4f}{avg_val_loss:<13.4f}{acc*100:<10.2f}%{auc:<10.4f}{brier:.4f}")
 
-    print("-" * 72)
+        if patience_counter >= 12:
+            print(f"Early stopping at epoch {epoch} (best val loss: {best_val_loss:.4f})")
+            break
 
-    # Save Model Weights
-    weights_path = os.path.join(dir_path, "driver_yielding_model.pth")
-    torch.save(model.state_dict(), weights_path)
-    print(f"\nModel training complete! Weights saved to: {weights_path}")
-    print(f"Final Test Accuracy : {acc * 100:.2f}%")
-    print(f"Final Test AUC-ROC  : {auc:.4f}")
-    print(f"Final Test F1-Score : {f1:.4f}")
+    print("-" * 82)
+
+    # Final evaluation on held-out Test set using best checkpoint
+    model.load_state_dict(torch.load(weights_path, weights_only=True))
+    model.eval()
+    test_preds, test_targets = [], []
+    with torch.no_grad():
+        for batch_x, batch_y in test_loader:
+            preds = model(batch_x.to(device))
+            test_preds.append(preds.cpu().numpy())
+            test_targets.append(batch_y.numpy())
+
+    acc, prec, rec, f1, auc, brier = calculate_metrics(
+        np.vstack(test_targets).flatten(),
+        np.vstack(test_preds).flatten()
+    )
+    print(f"\nBest checkpoint saved to: {weights_path}")
+    print(f"Final Test Accuracy    : {acc * 100:.2f}%")
+    print(f"Final Test Precision   : {prec * 100:.2f}%")
+    print(f"Final Test Recall      : {rec * 100:.2f}%")
+    print(f"Final Test F1-Score    : {f1:.4f}")
+    print(f"Final Test AUC-ROC     : {auc:.4f}")
+    print(f"Final Test Brier Score : {brier:.4f}")
 
 if __name__ == '__main__':
     train()

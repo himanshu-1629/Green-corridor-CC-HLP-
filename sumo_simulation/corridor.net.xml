@@ -1,44 +1,71 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<net version="1.16" junctionCornerDetail="5" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/net_file.xsd">
+
+<!-- generated on 2026-12-04T01:09:49.976848+05:30 by Eclipse SUMO netconvert 1.29.0
+<netconvertConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/netconvertConfiguration.xsd">
+
+    <input>
+        <node-files value="sumo_simulation/corridor.nod.xml"/>
+        <edge-files value="sumo_simulation/corridor.edg.xml"/>
+        <connection-files value="sumo_simulation/corridor.con.xml"/>
+    </input>
+
+    <output>
+        <output-file value="sumo_simulation/corridor.net.xml"/>
+    </output>
+
+</netconvertConfiguration>
+-->
+
+<net version="1.20" junctionCornerDetail="5" limitTurnSpeed="5.50" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/net_file.xsd">
+
     <location netOffset="500.00,300.00" convBoundary="0.00,0.00,1000.00,600.00" origBoundary="-500.00,-300.00,500.00,300.00" projParameter="!"/>
 
-    <!-- Edge Definitions -->
-    <edge id="edge_west_in" from="node_west" to="node_center" priority="7">
-        <lane id="edge_west_in_0" index="0" speed="20.00" length="500.00" shape="0.00,296.80 500.00,296.80"/>
-        <lane id="edge_west_in_1" index="1" speed="20.00" length="500.00" shape="0.00,300.00 500.00,300.00"/>
+    <edge id=":node_center_0" function="internal">
+        <lane id=":node_center_0_0" index="0" speed="13.89" length="14.40" shape="501.60,289.60 501.60,304.00"/>
     </edge>
+    <edge id=":node_center_1" function="internal">
+        <lane id=":node_center_1_0" index="0" speed="20.00" length="11.20" shape="496.00,295.20 507.20,295.20"/>
+        <lane id=":node_center_1_1" index="1" speed="20.00" length="11.20" shape="496.00,298.40 507.20,298.40"/>
+    </edge>
+
     <edge id="edge_east_out" from="node_center" to="node_east" priority="7">
-        <lane id="edge_east_out_0" index="0" speed="20.00" length="500.00" shape="500.00,296.80 1000.00,296.80"/>
-        <lane id="edge_east_out_1" index="1" speed="20.00" length="500.00" shape="500.00,300.00 1000.00,300.00"/>
-    </edge>
-    <edge id="edge_south_in" from="node_south" to="node_center" priority="5">
-        <lane id="edge_south_in_0" index="0" speed="13.89" length="300.00" shape="500.00,0.00 500.00,300.00"/>
+        <lane id="edge_east_out_0" index="0" speed="20.00" length="492.80" shape="507.20,295.20 1000.00,295.20"/>
+        <lane id="edge_east_out_1" index="1" speed="20.00" length="492.80" shape="507.20,298.40 1000.00,298.40"/>
     </edge>
     <edge id="edge_north_out" from="node_center" to="node_north" priority="5">
-        <lane id="edge_north_out_0" index="0" speed="13.89" length="300.00" shape="500.00,300.00 500.00,600.00"/>
+        <lane id="edge_north_out_0" index="0" speed="13.89" length="296.00" shape="501.60,304.00 501.60,600.00"/>
+    </edge>
+    <edge id="edge_south_in" from="node_south" to="node_center" priority="5">
+        <lane id="edge_south_in_0" index="0" speed="13.89" length="289.60" shape="501.60,0.00 501.60,289.60"/>
+    </edge>
+    <edge id="edge_west_in" from="node_west" to="node_center" priority="7">
+        <lane id="edge_west_in_0" index="0" speed="20.00" length="496.00" shape="0.00,295.20 496.00,295.20"/>
+        <lane id="edge_west_in_1" index="1" speed="20.00" length="496.00" shape="0.00,298.40 496.00,298.40"/>
     </edge>
 
-    <!-- Signalized Intersection Junction -->
-    <junction id="node_west" type="priority" x="0.00" y="300.00" incLanes="" intLanes="" shape="0.00,301.60 0.00,295.20"/>
-    <junction id="node_east" type="priority" x="1000.00" y="300.00" incLanes="edge_east_out_0 edge_east_out_1" intLanes="" shape="1000.00,295.20 1000.00,301.60"/>
-    <junction id="node_south" type="priority" x="500.00" y="0.00" incLanes="" intLanes="" shape="501.60,0.00 498.40,0.00"/>
-    <junction id="node_north" type="priority" x="500.00" y="600.00" incLanes="edge_north_out_0" intLanes="" shape="498.40,600.00 501.60,600.00"/>
-    <junction id="node_center" type="traffic_light" x="500.00" y="300.00" incLanes="edge_west_in_0 edge_west_in_1 edge_south_in_0" intLanes="" shape="498.40,301.60 501.60,301.60 501.60,295.20 498.40,295.20"/>
-
-    <!-- Traffic Light Logic (NEMA 3-State Program: 0=Main Red / Cross Green, 1=Yellow, 2=Main Green) -->
     <tlLogic id="node_center" type="static" programID="0" offset="0">
-        <!-- Phase 0: Normal Operation - Cross Street Green, Main Red (Signals: rrG) -->
-        <phase duration="35" state="rrG"/>
-        <!-- Phase 1: Clearance Yellow (Signals: rry) -->
-        <phase duration="4" state="rry"/>
-        <!-- Phase 2: All-Red Interlock (Signals: rrr) -->
-        <phase duration="2" state="rrr"/>
-        <!-- Phase 3: Preempt Corridor Green - Main Green, Cross Red (Signals: GGr) -->
-        <phase duration="45" state="GGr"/>
+        <phase duration="40" state="Grr"/>
+        <phase duration="5"  state="yrr"/>
+        <phase duration="40" state="rGG"/>
+        <phase duration="5"  state="ryy"/>
     </tlLogic>
 
-    <!-- Connections -->
-    <connection from="edge_west_in" to="edge_east_out" fromLane="0" toLane="0" tl="node_center" linkIndex="0" dir="s" state="o"/>
-    <connection from="edge_west_in" to="edge_east_out" fromLane="1" toLane="1" tl="node_center" linkIndex="1" dir="s" state="o"/>
-    <connection from="edge_south_in" to="edge_north_out" fromLane="0" toLane="0" tl="node_center" linkIndex="2" dir="s" state="o"/>
+    <junction id="node_center" type="traffic_light" x="500.00" y="300.00" incLanes="edge_south_in_0 edge_west_in_0 edge_west_in_1" intLanes=":node_center_0_0 :node_center_1_0 :node_center_1_1" shape="500.00,304.00 503.20,304.00 503.64,301.78 504.20,301.00 504.98,300.44 505.98,300.11 507.20,300.00 507.20,293.60 504.98,293.16 504.20,292.60 503.64,291.82 503.31,290.82 503.20,289.60 500.00,289.60 499.56,291.82 499.00,292.60 498.22,293.16 497.22,293.49 496.00,293.60 496.00,300.00 498.22,300.44 499.00,301.00 499.56,301.78 499.89,302.78">
+        <request index="0" response="110" foes="110" cont="0"/>
+        <request index="1" response="000" foes="001" cont="0"/>
+        <request index="2" response="000" foes="001" cont="0"/>
+    </junction>
+    <junction id="node_east" type="dead_end" x="1000.00" y="300.00" incLanes="edge_east_out_0 edge_east_out_1" intLanes="" shape="1000.00,293.60 1000.00,300.00"/>
+    <junction id="node_north" type="dead_end" x="500.00" y="600.00" incLanes="edge_north_out_0" intLanes="" shape="503.20,600.00 500.00,600.00"/>
+    <junction id="node_south" type="dead_end" x="500.00" y="0.00" incLanes="" intLanes="" shape="500.00,0.00 503.20,0.00"/>
+    <junction id="node_west" type="dead_end" x="0.00" y="300.00" incLanes="" intLanes="" shape="0.00,300.00 0.00,293.60"/>
+
+    <connection from="edge_south_in" to="edge_north_out" fromLane="0" toLane="0" via=":node_center_0_0" tl="node_center" linkIndex="0" dir="s" state="o"/>
+    <connection from="edge_west_in" to="edge_east_out" fromLane="0" toLane="0" via=":node_center_1_0" tl="node_center" linkIndex="1" dir="s" state="O"/>
+    <connection from="edge_west_in" to="edge_east_out" fromLane="1" toLane="1" via=":node_center_1_1" tl="node_center" linkIndex="2" dir="s" state="O"/>
+
+    <connection from=":node_center_0" to="edge_north_out" fromLane="0" toLane="0" dir="s" state="M"/>
+    <connection from=":node_center_1" to="edge_east_out" fromLane="0" toLane="0" dir="s" state="M"/>
+    <connection from=":node_center_1" to="edge_east_out" fromLane="1" toLane="1" dir="s" state="M"/>
+
 </net>

@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import os
 
-def generate_driver_dataset(n_samples=50000, seed=42):
+def generate_driver_dataset(n_samples=200000, seed=42):
     np.random.seed(seed)
     print(f"Generating {n_samples} driver encounter scenarios...")
 
@@ -47,7 +47,7 @@ def generate_driver_dataset(n_samples=50000, seed=42):
     # -------------------------------------------------------------
     # Unalerted drivers (siren only): Median PRT ~ 5.5s (mu=1.705, sigma=0.35)
     # Alerted drivers (mobile app): Median PRT ~ 2.4s (mu=0.875, sigma=0.30)
-    mu_prt = np.where(has_app_alert == 1, 0.875, 1.705)
+    mu_prt = np.where(has_app_alert == 1, 0.875, 1.705) + (driver_trait - 0.5) * 0.6
     sigma_prt = np.where(has_app_alert == 1, 0.30, 0.35)
     raw_prt = np.random.lognormal(mu_prt, sigma_prt)
 
@@ -55,16 +55,16 @@ def generate_driver_dataset(n_samples=50000, seed=42):
     t_maneuver = raw_prt + 2.8
 
     # Gap acceptance criterion: Need at least 4.5m space in adjacent lane
+    # Cooperative easing adds extra maneuver time (~1.8s) to open a tighter gap (2.8m - 4.5m)
+    coop_feasible = (gap_adj >= 2.8) & (gap_adj < 4.5) & (has_app_alert == 1) & ((t_maneuver + 1.8) <= t_deadline)
     gap_sufficient = (gap_adj >= 4.5)
-
-    # Time feasibility: Must complete maneuver before EV arrives
     time_sufficient = (t_maneuver <= t_deadline)
-
-    # Queue penalty: Front 2 cars near stopline have tighter turning angles
     queue_penalty = np.where(queue_pos <= 2, 0.82, 1.0)
 
-    # Ground truth binary label: 1 = Successfully Yielded, 0 = Remained Blocker
-    success_prob = np.where(gap_sufficient & time_sufficient, 0.94 * queue_penalty, 0.08)
+    success_prob = np.where(
+    gap_sufficient & time_sufficient, 0.94 * queue_penalty,
+    np.where(coop_feasible, 0.72 * queue_penalty, 0.06)
+)
     y_label = (np.random.rand(n_samples) < success_prob).astype(np.int64)
 
     # Assemble into DataFrame

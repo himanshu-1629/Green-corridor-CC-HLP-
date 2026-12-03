@@ -2034,6 +2034,7 @@
     let evState = {
       z: 280.0,
       v: 20.0,
+      currentSpeed: 9.0,
       active: false,
       braking: false,
       brakingEpisodes: 0,
@@ -2185,17 +2186,11 @@
       vehicles.forEach(v => {
         const r = Math.random();
         if (v.spawnLane === 'L1') {
-          if (v.rank === 1) {
-            v.turnIntent = r < 0.45 ? 'STRAIGHT' : (r < 0.85 ? 'LEFT' : 'RIGHT');
-          } else {
-            v.turnIntent = r < 0.40 ? 'STRAIGHT' : (r < 0.75 ? 'LEFT' : 'RIGHT');
-          }
+          // Left lane (L1) vehicles either go straight or turn left (never turn right across L2)
+          v.turnIntent = r < 0.55 ? 'STRAIGHT' : 'LEFT';
         } else {
-          if (v.rank === 1) {
-            v.turnIntent = r < 0.50 ? 'STRAIGHT' : (r < 0.90 ? 'RIGHT' : 'LEFT');
-          } else {
-            v.turnIntent = r < 0.45 ? 'STRAIGHT' : (r < 0.85 ? 'RIGHT' : 'LEFT');
-          }
+          // Right lane (L2) vehicles either go straight or turn right (never turn left across L1)
+          v.turnIntent = r < 0.55 ? 'STRAIGHT' : 'RIGHT';
         }
         v.reactionDelay = Math.max(0.4, (mu * 0.5) + Math.random() * (mu * 0.9));
         v.alertPerceived = false;
@@ -2567,9 +2562,10 @@
 
         const carDist = Math.max(5.0, evState.z - v.currentZ);
         const carDeadline = Math.max(0.5, (carDist - 15.0) / Math.max(1.0, v_ev));
-        const queueRankNorm = v.rank / 10.0;
+        const queueRankNorm = v.rank / 25.0;
         const driverTrait = profile === 3 ? 0.25 : (profile === 2 ? 0.45 : 0.70);
-        const hasApp = (Math.random() < adoption) ? 1.0 : 0.0;
+        const effectiveAdoption = v2xActive ? adoption : 0.0;
+        const hasApp = (Math.random() < effectiveAdoption) ? 1.0 : 0.0;
         const sirenDb = Math.min(95.0, Math.max(55.0, 110.0 - 20.0 * Math.log10(carDist)));
 
         // 1. Physical Turning & Stopline Confinement Test
@@ -2587,19 +2583,27 @@
           // UPSTREAM QUEUED VEHICLES IN LANE 1 (Rank >= 2):
           // Directly in the path of the incoming ambulance in Lane 1!
           // When signal turns green and front cars discharge, they MOVE FRONT & ALIGN into Lane 2!
-          const rawFeatures = [
-            carDist,
-            v_ev,
-            carDeadline,
-            queueRankNorm,
-            v.headway,
-            hasApp,
-            driverTrait,
-            sirenDb
-          ];
+         const l2Vehicles = vehicles.filter(o => o.currentX >= 3.8 && !o.turnCompleted);
+        let minL2Dist = 18.0;
+        l2Vehicles.forEach(o => {
+        const dz = Math.abs(o.currentZ - v.currentZ) - o.length;
+        if (dz < minL2Dist) minL2Dist = dz;
+        });
+        const adjGapM = Math.max(1.5, Math.min(18.0, minL2Dist));
+
+        const rawFeatures = [
+        carDist,
+        v_ev,
+        carDeadline,
+        queueRankNorm,
+        adjGapM,
+        hasApp,
+        driverTrait,
+        sirenDb
+        ];
 
           const prob = neuralForwardPass(rawFeatures);
-          v.p_yield = parseFloat(Math.min(0.96, Math.max(0.72, prob)).toFixed(4));
+          v.p_yield = parseFloat(Math.min(0.98, Math.max(0.05, prob)).toFixed(4));
           v.mustLeave = false;
 
           if (v.p_yield >= 0.50) {
@@ -2797,9 +2801,9 @@
       }
 
       // Real-time counts directly from live physical state:
-      const mergedCount = vehicles.filter(v => v.spawnLane === 'L1' && (v.currentLane === 'L2' || v.mergeStage === 'MERGED' || v.currentX > 3.8)).length;
-      const fwdCount = vehicles.filter(v => v.spawnLane === 'L1' && v.currentLane === 'L1' && v.currentX <= 3.8 && (v.currentZ < 8.0 || v.turnCompleted || v.turnActive)).length;
-      const remainingInL1 = vehicles.filter(v => v.spawnLane === 'L1' && v.currentX <= 3.8 && v.currentZ >= 8.0 && !v.turnCompleted).length;
+      const mergedCount = vehicles.filter(v => v.spawnLane === 'L1' && (v.currentLane === 'L2' || v.mergeStage === 'MERGED' || v.currentX > 4.05)).length;
+      const fwdCount = vehicles.filter(v => v.spawnLane === 'L1' && v.currentLane === 'L1' && v.currentX <= 4.05 && (v.currentZ < 8.0 || v.turnCompleted || v.turnActive)).length;
+      const remainingInL1 = vehicles.filter(v => v.currentX <= 4.05 && !v.turnCompleted && !v.turnActive && v.currentZ < evState.z && v.currentZ > -60.0).length;
 
       if (remainingInL1 === 0) {
         if (lblQueue) {
@@ -2808,7 +2812,7 @@
         }
         if (lblSeam) lblSeam.innerText = '100% CLEAR';
         if (lblLeaveAlign) lblLeaveAlign.innerText = `${fwdCount} FWD / ${mergedCount} YLD`;
-        if (patentEv) patentEv.innerText = `${mergedCount} Merged to L2 | 0 EV Braking`;
+        if (patentEv) patentEv.innerText = `${mergedCount} Merged to L2 | ${evState.brakingEpisodes} EV Braking`;
       } else {
         if (lblQueue) {
           lblQueue.innerText = `Live: ${fwdCount} Cleared Fwd | ${mergedCount} Yielded L2 | ${remainingInL1} In Corridor`;
@@ -3057,6 +3061,7 @@
       // Dynamically scale ambulance starting distance based on clearance runway requirement:
       // Invariant: Guarantees sufficient travel runway for Yellow + All-Red + Stopline Discharge + Lane 1 Merge
       evState.z = computeRequiredEvDistance();
+      evState.currentSpeed = evState.v * 0.45;
       evState.active = true;
       evState.braking = false;
       evState.brakingEpisodes = 0;
@@ -3092,7 +3097,8 @@
         const queueTailZ = STOPLINE_Z + (numL1 * VEHICLE_LENGTH);
         const distToStopline = evState.z - STOPLINE_Z;
         const distToQueueTail = Math.max(0, evState.z - queueTailZ);
-        const etaStopline = Math.max(0, distToStopline / Math.max(1.0, evState.v));
+        const effSpeedForEta = Math.max(1.0, evState.currentSpeed || evState.v);
+        const etaStopline = Math.max(0, distToStopline / effSpeedForEta);
         const etaQueueTail = Math.max(0, distToQueueTail / Math.max(1.0, evState.v));
 
         document.getElementById('lbl-ev-dist').innerText = `${Math.max(0, Math.round(distToStopline))} m`;
@@ -3100,6 +3106,9 @@
 
         const isWatchdogTripped = document.getElementById('check-latency').checked;
         const isMmuTripped = !mmuActive;
+        const simElapsedSec = Math.max(0, clock.getElapsedTime() - simStartTimeSec);
+
+        let nominalTargetV = simElapsedSec < 2.5 ? evState.v * 0.45 : evState.v;
 
         if (isMmuTripped) {
           const fsmEl = document.getElementById('lbl-fsm-mode');
@@ -3109,7 +3118,7 @@
           }
           setSignalPhase('FAILSAFE_FLASH');
           preemptionGreenActive = false;
-          evState.v = Math.min(evState.v, 4.2); // 15 km/h cautious crawl
+          nominalTargetV = Math.min(evState.v, 4.2); // 15 km/h cautious crawl
         } else if (isWatchdogTripped) {
           const fsmEl = document.getElementById('lbl-fsm-mode');
           if (fsmEl) {
@@ -3118,7 +3127,7 @@
           }
           setSignalPhase('FAILSAFE_FLASH');
           preemptionGreenActive = false;
-          evState.v = Math.min(evState.v, 11.1); // 40 km/h failsafe crossing
+          nominalTargetV = Math.min(evState.v, 11.1); // 40 km/h failsafe crossing
         } else {
           const fsmEl = document.getElementById('lbl-fsm-mode');
           if (fsmEl) {
@@ -3156,54 +3165,82 @@
           }
         }
 
-        // 4. Collision Guard & Lane 1 Obstruction Check along X = 2.0
-        let blockedAhead = false;
-        let blockingCar = null;
+        // 4. Global Continuous Collision Guard & Car-Following along Lane 1 (Before AND After Signal!)
+        const MIN_EV_CENTER_DIST = 7.4; // 2.5m EV front + 2.0m car rear + 2.9m visible bumper gap
+        let closestBlockingCar = null;
+        let minAheadDist = Infinity;
 
         vehicles.forEach(v => {
-          // A vehicle blocks Lane 1 if its center X position is still within [0.4m, 3.8m] and it is in the queue approach corridor (Z > 2.0m)
-          const inLane1 = (v.currentX >= 0.4 && v.currentX <= 3.8 && v.currentZ > 2.0);
+          if (v.turnCompleted) return;
+          // Any vehicle physically overlapping Lane 1 width [0.0m, 4.05m] anywhere ahead of the EV
+          const inLane1 = (v.currentX >= 0.0 && v.currentX <= 4.05);
           const aheadDist = evState.z - v.currentZ;
-          if (inLane1 && aheadDist > 0 && aheadDist < 12.0) {
-            blockedAhead = true;
-            blockingCar = v;
+          if (inLane1 && aheadDist > 0.0 && aheadDist < minAheadDist) {
+            minAheadDist = aheadDist;
+            closestBlockingCar = v;
           }
         });
 
-        const simElapsedSec = Math.max(0, clock.getElapsedTime() - simStartTimeSec);
+        const dtStep = dt * simSpeedMult;
+        const leadSpeed = closestBlockingCar ? (closestBlockingCar.velocity || 0.0) : nominalTargetV;
+        const closingDv = Math.max(0.0, evState.currentSpeed - leadSpeed);
+        const safeFollowDist = MIN_EV_CENTER_DIST + leadSpeed * 0.55;
+        const cautionDist = safeFollowDist + Math.max(10.0, (closingDv * closingDv) / 11.0 + closingDv * 0.25);
 
-        if (blockedAhead && blockingCar) {
-          // Obstacle detected in Lane 1! Apply brakes to avoid collision
-          if (!evState.braking) {
+        if (closestBlockingCar && minAheadDist <= cautionDist) {
+          // Obstacle ahead in Lane 1 (approach queue, intersection, or departure leg): smoothly brake & match speed
+          const wasBraking = evState.braking;
+          const desiredFollowV = (minAheadDist <= safeFollowDist + 1.0)
+            ? Math.max(0.0, leadSpeed * 0.85)
+            : Math.min(nominalTargetV, leadSpeed + (minAheadDist - safeFollowDist) * 0.55);
+
+          if (evState.currentSpeed > desiredFollowV) {
+            const decelRate = (minAheadDist <= safeFollowDist + 2.5) ? 9.0 : 5.5;
+            evState.currentSpeed = Math.max(desiredFollowV, evState.currentSpeed - decelRate * dtStep);
+          } else {
+            evState.currentSpeed = Math.min(desiredFollowV, evState.currentSpeed + 3.0 * dtStep);
+          }
+
+          if (!wasBraking && (closingDv > 1.5 || minAheadDist <= safeFollowDist + 3.0)) {
             evState.brakingEpisodes++;
           }
           evState.braking = true;
-          const safeZ = blockingCar.currentZ + 6.8;
-          evState.z = Math.max(safeZ, evState.z - 2.5 * dt * simSpeedMult);
+
+          let nextZ = evState.z - evState.currentSpeed * dtStep;
+          const minAllowedZ = closestBlockingCar.currentZ + MIN_EV_CENTER_DIST;
+          if (nextZ < minAllowedZ) {
+            nextZ = minAllowedZ;
+            evState.currentSpeed = Math.min(evState.currentSpeed, leadSpeed);
+          }
+          evState.z = nextZ;
           ambulanceGroup.position.set(2.0, 0, evState.z);
-          document.getElementById('neural-status-text').innerHTML = 
-            `<span style="color:var(--accent-red); font-weight:800;">[BRAKING] APPROACH QUEUE DECELERATING // LANE 1 BLOCKED BY #${blockingCar.id} (${blockingCar.laneName})</span>`;
+
+          document.getElementById('neural-status-text').innerHTML =
+            `<span style="color:var(--accent-red); font-weight:800;">[SAFE FOLLOW] EV SPEED ${(evState.currentSpeed * 3.6).toFixed(0)} km/h // YIELDING FOR #${closestBlockingCar.id} (${Math.max(0, minAheadDist - 4.5).toFixed(1)}m GAP)</span>`;
         } else {
-          // Staggered departure / approach phase:
-          // In the first 2.5 seconds, the emergency vehicle scans corridor clearance while queue begins departure
-          let currentEvSpeed = evState.v;
+          // Corridor clear: smoothly cruise up to target EV speed
+          if (evState.currentSpeed < nominalTargetV) {
+            evState.currentSpeed = Math.min(nominalTargetV, evState.currentSpeed + 4.5 * dtStep);
+          } else {
+            evState.currentSpeed = Math.max(nominalTargetV, evState.currentSpeed - 4.0 * dtStep);
+          }
+
           if (simElapsedSec < 2.5) {
-            currentEvSpeed = evState.v * 0.45;
-            document.getElementById('neural-status-text').innerHTML = 
+            document.getElementById('neural-status-text').innerHTML =
               `<span>[BROADCAST] C-V2X Siren Triggered // Approach Queue Rolling Forward (2.5s Clearance Runway)</span>`;
           } else if (evState.brakingEpisodes === 0) {
             const coopPair = vehicles.find(v => v.candidateManoeuvre && v.candidateManoeuvre.type === 'COOPERATIVE');
             if (coopPair && coopPair.candidateManoeuvre && coopPair.candidateManoeuvre.rear) {
-              document.getElementById('neural-status-text').innerHTML = 
+              document.getElementById('neural-status-text').innerHTML =
                 `<span>[ZIPPER MERGE] #${coopPair.id} Merging | #${coopPair.candidateManoeuvre.rear.id} Easing Speed (-1.2 m/s²)</span>`;
             } else {
-              document.getElementById('neural-status-text').innerHTML = 
-                `<span>[CORRIDOR OPEN] Cruising along 100% Vacated Lane 1 (${(evState.v * 3.6).toFixed(0)} km/h)</span>`;
+              document.getElementById('neural-status-text').innerHTML =
+                `<span>[CORRIDOR OPEN] Cruising along 100% Vacated Lane 1 (${(evState.currentSpeed * 3.6).toFixed(0)} km/h)</span>`;
             }
           }
 
           evState.braking = false;
-          evState.z -= currentEvSpeed * dt * simSpeedMult;
+          evState.z -= evState.currentSpeed * dtStep;
           ambulanceGroup.position.set(2.0, 0, evState.z);
         }
 
@@ -3240,6 +3277,7 @@
       syncEvStartingDistance();
 
       evState.active = false;
+      evState.currentSpeed = evState.v * 0.45;
       evState.braking = false;
       evState.brakingEpisodes = 0;
 
@@ -3879,12 +3917,21 @@
 
         // Scenario B: Leading Vehicles that flush forward on Green (rank <= Ncrit)
         if (!v.mustYieldToL2) {
-          v.intendedAction = ACTIONS.CONTINUE_FORWARD;
-          v.state = STATE.CLEARING_FORWARD;
-          v.cognitiveThought = isGreen
-            ? 'Corridor clearance forward on Green (Within Ncrit clearance budget).'
-            : 'Queued for Green corridor discharge.';
-          return;
+          // Once a forward-flushed straight car has cleared the intersection box (Z < -5.5),
+          // if the ambulance is still approaching behind it in Lane 1, yield into Lane 2!
+          if (v.currentZ < -5.5 && v.currentX < 3.8 && distToEV > 0.0 && distToEV < 120.0 && !v.turnActive && !v.turnCompleted) {
+            v.mustYieldToL2 = true;
+            v.targetLane = 'L2';
+            v.alertPerceived = true;
+            v.cognitiveThought = 'Cleared intersection; EV approaching behind -> initiating merge into Lane 2.';
+          } else {
+            v.intendedAction = ACTIONS.CONTINUE_FORWARD;
+            v.state = STATE.CLEARING_FORWARD;
+            v.cognitiveThought = isGreen
+              ? 'Corridor clearance forward on Green (Within Ncrit clearance budget).'
+              : 'Queued for Green corridor discharge.';
+            return;
+          }
         }
 
         // Scenario C: Trailing Vehicles that MUST Yield to Lane 2 (mustYieldToL2 === true)
@@ -3896,9 +3943,9 @@
           return;
         }
 
-        // Two-Stage Cooperative Zipper Merge
+        // Two-Stage Cooperative Zipper Merge (include cars already committing Stage B so cars never merge on top of each other)
         const lane2Cars = vehicles
-          .filter(o => o.currentX >= 3.8 && !o.turnCompleted)
+          .filter(o => o.id !== v.id && (o.currentX >= 3.8 || o.mergeStage === 'STAGE_B_MERGE') && !o.turnCompleted)
           .sort((a, b) => a.currentZ - b.currentZ);
 
         let leadInL2 = null;
@@ -4029,6 +4076,7 @@
             v.targetLane = 'L2';
             v.lane = 'L2';
             v.laneName = 'Lane 2 (Merged)';
+            if (v.turnIntent === 'LEFT') v.turnIntent = 'STRAIGHT';
             v.mergeStage = 'MERGED';
             v.hasYielded = true;
             v.hasMerged = true;
