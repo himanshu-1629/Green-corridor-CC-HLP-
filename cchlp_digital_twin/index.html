@@ -1647,7 +1647,7 @@
     // =========================================================================
     const signalHeads = {};
 
-    function createSignalGantry(x, z, rotY) {
+    function createSignalGantry(x, z, rotY, bulbSide = 1) {
       const gantryGroup = new THREE.Group();
       gantryGroup.position.set(x, 0, z);
       gantryGroup.rotation.y = rotY;
@@ -1684,7 +1684,7 @@
           roughness: 0.2,
         });
         const bulb = new THREE.Mesh(bGeo, bMat);
-        bulb.position.set(0, yOffset, 0.24);
+        bulb.position.set(0, yOffset, 0.24 * bulbSide);
         head.add(bulb);
         return bulb;
       }
@@ -1697,7 +1697,7 @@
       return { redBulb, amberBulb, greenBulb };
     }
 
-    signalHeads.approach = createSignalGantry(8.6, 10.0, Math.PI);
+    signalHeads.approach = createSignalGantry(8.6, 10.0, Math.PI, -1);
     signalHeads.cross = createSignalGantry(10.0, -8.6, -Math.PI / 2);
 
     function setSignalPhase(phase) {
@@ -2029,6 +2029,7 @@
     }
 
     const { amb: ambulanceMesh, strobe1: evStrobe1, strobe2: evStrobe2 } = buildAmbulance();
+    ambulanceMesh.rotation.y = Math.PI;
     ambulanceGroup.add(ambulanceMesh);
 
     let evState = {
