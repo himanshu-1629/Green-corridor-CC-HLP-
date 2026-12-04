@@ -2803,7 +2803,7 @@
       // Real-time counts directly from live physical state:
       const mergedCount = vehicles.filter(v => v.spawnLane === 'L1' && (v.currentLane === 'L2' || v.mergeStage === 'MERGED' || v.currentX > 4.05)).length;
       const fwdCount = vehicles.filter(v => v.spawnLane === 'L1' && v.currentLane === 'L1' && v.currentX <= 4.05 && (v.currentZ < 8.0 || v.turnCompleted || v.turnActive)).length;
-      const remainingInL1 = vehicles.filter(v => v.currentX <= 4.05 && !v.turnCompleted && !v.turnActive && v.currentZ < evState.z && v.currentZ > -60.0).length;
+      const remainingInL1 = vehicles.filter(v => v.currentX <= 4.05 && !v.turnCompleted && !v.turnActive && v.currentZ < evState.z && v.currentZ > -175.0).length;
 
       if (remainingInL1 === 0) {
         if (lblQueue) {
@@ -3063,6 +3063,7 @@
       evState.z = computeRequiredEvDistance();
       evState.currentSpeed = evState.v * 0.45;
       evState.active = true;
+      evState.clearedBannerShown = false;
       evState.braking = false;
       evState.brakingEpisodes = 0;
       ambulanceGroup.position.set(2.0, 0, evState.z);
@@ -3244,7 +3245,17 @@
           ambulanceGroup.position.set(2.0, 0, evState.z);
         }
 
-        if (evState.z <= -50.0) {
+        if (evState.z <= -15.0 && !evState.clearedBannerShown) {
+          evState.clearedBannerShown = true;
+          updateLiveQueueMetrics();
+          renderVehicleProbList();
+          if (evState.brakingEpisodes === 0) {
+            document.getElementById('neural-status-text').innerHTML = 
+              '<span>[CORRIDOR CLEARED] LANE 1 FULLY VACATED // AMBULANCE CONTINUING DOWN CORRIDOR (Zero Braking)</span>';
+          }
+        }
+
+        if (evState.z <= -175.0) {
           clearInterval(simTimer);
           simRunning = false;
           btn.innerText = 'DISPATCH AMBULANCE & RUN PREEMPTION';
