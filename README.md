@@ -177,37 +177,105 @@ ight)(y_2 - y_1), \quad s \in [0, 1]$$
 * **Dynamic Decision Replanning**:
   If the target gap becomes congested or an overtaking car accelerates, the merging vehicle cancels the attempt, continues moving forward, and recalculates an alternate gap dynamically.
 
-### 4.5 Cyber-Physical Roadside Cabinet Architecture (NEMA TS2)
-The CC-HLP system directly interfaces with standard **NEMA TS2 Type 1 / Type 2** and **IRC:SP:41** roadside traffic controller cabinets:
+### 4.5 Cyber-Physical Roadside Cabinet & Complete Hardware Architecture
 
-* **NEMA TS2 BIU (Bus Interface Unit)**: Simulates synchronous 153.6 kbps SDLC serial bus communication connecting the controller to detector racks and load switches. If bus comms drop, a $5.0\,	ext{s}$ safety pad is added.
-* **MMU-16LE Malfunction Management Unit**: Hardware conflict monitor that supervises conflicting green signal heads. If contradictory signals occur, an electromechanical crowbar relay physically isolates the AI preemption controller in under $800\,	ext{ms}$, dropping the intersection into fail-safe flashing mode.
-* **C-V2X 5.9 GHz Radio**: Dedicated Short-Range Communication (DSRC / 802.11bd / 3GPP Rel-16) transceiver broadcasting Cooperative Awareness Messages (CAM) to alert vehicles with sub-second latency ($\mu = 0.6\,	ext{s}$ driver reaction delay).
-* **Hardware Watchdog ($	au \le 800\,	ext{ms}$)**: Hardware heartbeat timer. If the preemption algorithm fails to refresh within $800\,	ext{ms}$, the watchdog trips, forcing an instantaneous fail-safe yellow/red flash.
+CC-HLP is engineered as a hardware-in-the-loop (HIL) cyber-physical control system that interfaces directly with **NEMA TS2 Type 1 / Type 2** and **IRC:SP:41** municipal traffic cabinets, alongside a Raspberry Pi / ESP32 benchtop HIL prototype.
+
+```
++-----------------------------------------------------------------------------------+
+|                    GREEN CORRIDOR CYBER-PHYSICAL HARDWARE STACK                   |
++-----------------------------------------------------------------------------------+
+
+ [ AMBULANCE OBU ] (ESP32-WROOM-32 + u-blox NEO-M8N GNSS / Flutter App GPS @ 10 Hz)
+        |
+        +--> 5.9 GHz C-V2X / DSRC CAM Broadcast (3GPP Rel-16 / IEEE 802.11p)
+        +--> Cloud Telemetry (Supabase Realtime / MQTT + FCM Silent Wake-Up)
+                                       |
+                                       v
+ [ ROADSIDE EDGE UNIT ] (Raspberry Pi 5 4GB / Jetson Orin @ 100 ms control cycle)
+        * Evaluates 8-feature PyTorch DriverYieldingMLP (<1.5 ms inference)
+        * Solves exact O(N^2) Poisson-Binomial quantile (N_crit, epsilon = 0.05)
+        * Monitors <= 800 ms hardware telemetry heartbeat watchdog
+                                       |
+                                       | GPIO Active-LOW Trigger (Pins 11, 13, 15, 16)
+                                       v
+ [ 2500 Vrms OPTOCOUPLER RELAY BOARD ] (4-Channel 5V Galvanic Isolation)
+        * Isolates 3.3V/5V SBC logic from 12V/230V cabinet load-switch rails
+                                       |
+                                       | Dry-Contact Closure / 153.6 kbps SDLC Port 1
+                                       v
+ [ NEMA TS2 / IRC:SP:41 CABINET & MMU-16LE CONFLICT MONITOR ]
+        * TS2 BIU Bus (153.6 kbps SDLC) drives Solid-State Load Switches
+        * Non-programmable MMU-16LE samples AC lamp terminals continuously
+        * Hardware Crowbar Relay drops to 1.0 Hz Fail-Safe Flash in <= 450 ms on fault
+```
+
+#### 4.5.1 Six Core Cabinet Rack Modules (Patent Reference Architecture)
+
+| Rack Module | Hardware / Standard | Patent Claim | Engineering Function & Fault Behavior |
+| :--- | :--- | :---: | :--- |
+| **1. Edge Computing Unit** | **Raspberry Pi 5 (4GB) / Jetson Orin** | Claims 1 & 15 | Quad-core 64-bit SBC running the 100 ms CC-HLP control daemon; runs `DriverYieldingMLP` inference and Poisson-Binomial convolution in `< 1.5 ms` for up to 30 queued vehicles. |
+| **2. Galvanic Isolation Relay Board** | **4-Channel Opto-Isolated Relay (2500 Vrms)** | Claim 3 | Electrically isolates low-voltage GPIO signals from municipal cabinet wiring; switches dry-contact Preempt Call / Test inputs without ground-loop noise. |
+| **3. NEMA TS2 BIU Interface** | **Port 1 Synchronous SDLC (`153.6 kbps`)** | Claim 4 | Streams NEMA TS 2-2016 Section 3 preemption frames directly to the Bus Interface Unit (BIU) and load switches. Bus drop automatically adds a `+5.0 s` safety clearance pad. |
+| **4. Hardware Conflict Monitor** | **MMU-16LE / CMU (Non-Programmable)** | Claims 5 & 14 | Independent physical safety interlock sampling AC lamp terminal voltages. If concurrent greens or `< 3.5 s` yellow violations occur, physically trips the flash transfer relay in **`<= 450 ms`** (**State 4: MMU Flash**). |
+| **5. Latency Watchdog Module** | **Hardware Heartbeat Timer (`tau <= 800 ms`)** | Claim 12 | Monitors C-V2X / cloud telematics packet freshness. If latency exceeds **`800 ms`**, the watchdog trips (**State 3**), sets `P_mobile = 0`, and falls back to conservative passive clearance / failsafe flash. |
+| **6. C-V2X & GNSS Receiver** | **5.9 GHz C-V2X / DSRC + Multi-Band GNSS** | Claim 2 | Decodes 3GPP Rel-16 C-V2X & IEEE 802.11p Cooperative Awareness Messages (CAM) from ambulances and civilian client devices. Offline fallback relies purely on acoustic sirens (`~75 m` range). |
+
+#### 4.5.2 Benchtop HIL Prototype — Bill of Materials (BOM)
+
+| Category | Component | Recommended Model | Est. Cost (INR) | Role in Prototype |
+| :--- | :--- | :--- | :---: | :--- |
+| **Edge Compute** | Single Board Computer | **Raspberry Pi 5 (4GB)** / Pi 4B | ₹6,500 – ₹7,500 | Runs CC-HLP edge daemon & GPIO actuation |
+| **Galvanic Isolation** | Optocoupler Relay Module | **4-Channel 5V Opto-Isolated Relay** | ₹250 – ₹350 | Isolates Raspberry Pi GPIO from signal lamp rails |
+| **Signal Heads** | Traffic Signal Display | **12V / 5V 3-Aspect Mini LED Light** | ₹450 – ₹800 | Physical Red / Yellow / Green phase verification |
+| **Ambulance OBU** | MCU + GPS Receiver | **ESP32-WROOM-32 + u-blox NEO-M8N** | ₹1,400 – ₹2,200 | Broadcasts 10 Hz ambulance NMEA GPS & velocity |
+| **Queue Sensor** | Vehicle / Queue Detector | **HC-SR04 Ultrasonic** or USB Webcam (OpenCV) | ₹150 – ₹1,200 | Counts standing queue length (`N_init`) at stopline |
+| **Power Rails** | Dual Power Adapters | **5V 3A USB-C** + **12V 2A DC** | ₹700 – ₹1,000 | Clean separated logic and signal lamp supplies |
+| **Prototyping** | Base & Jumpers | Breadboard, M-F Jumpers, Acrylic Base | ₹300 – ₹500 | Benchtop mounting & signal bus wiring |
+| **Total BOM** | — | — | **~₹9,750 – ₹13,550** | Complete functional benchtop HIL testbed |
+
+#### 4.5.3 Physical GPIO Pinout & Relay Wiring Specification
+
+* **Raspberry Pi → 4-Channel Optocoupler Relay Board:**
+  * `Pi Pin 2 (5V DC)` → Relay `VCC` | `Pi Pin 6 (GND)` → Relay `GND`
+  * `Pi Pin 11 (GPIO 17)` → Relay `IN1` (**Red Signal Lamp**)
+  * `Pi Pin 13 (GPIO 27)` → Relay `IN2` (**Yellow Signal Lamp**, `T_yellow = 3.5 s`)
+  * `Pi Pin 15 (GPIO 22)` → Relay `IN3` (**Green Preempt Lamp**)
+  * `Pi Pin 16 (GPIO 23)` → Relay `IN4` (**Preempt Active Indicator / Siren Buzzer**)
+* **Relay Output Terminals → 12V Traffic Signal LEDs:**
+  * Daisy-chain `12V (+)` to **Common (`COM`)** on Relays 1–3; wire each **Normally Open (`NO`)** terminal to its Red / Yellow / Green LED anode, returning all cathodes to `12V GND`.
+* **Edge Controller Daemon & Patent Guide:** See [`HARDWARE_PROTOTYPE_AND_PATENT_PROCESS_GUIDE.md`](./HARDWARE_PROTOTYPE_AND_PATENT_PROCESS_GUIDE.md) for the complete `edge_preempt_daemon.py` source, IPO forms checklist (Forms 1, 2, 3, 5, 9, 18, 28), Section 3(k) cyber-physical framing, and formal patent drawings guide.
 
 ---
 
-## 🔬 5. Microscopic Traffic Benchmarking (Eclipse SUMO & TraCI)
+## 🧠 5. Neural Driver Yielding Model & Microscopic SUMO Validation
 
-To validate CC-HLP against IEEE and transportation engineering standards, the algorithm is evaluated via a **Two-Tier Validation Architecture**:
-* **Tier 1 (Scientific Ground Truth)**: Headless microscopic simulation in **Eclipse SUMO** via the **TraCI (Traffic Control Interface)** Python API with standard **Intelligent Driver Model (IDM)** car-following and sub-lane lateral kinematics.
-* **Tier 2 (Real-Time Cyber-Physical Twin)**: Real-time 3D WebGL simulator modeling hardware cabinet faults, camera feeds, and C-V2X radio packet dropouts.
+### 5.1 PyTorch Driver Yielding Model (`DriverYieldingMLP`)
+* **Architecture:** `8 -> 64 (BN + ReLU + Dropout 0.15) -> 32 (BN + ReLU) -> 16 (ReLU) -> 1 (Sigmoid)`
+* **8 Calibrated Input Features:** `dist_to_ev_m`, `ev_speed_ms`, `time_deadline_s`, `queue_rank_norm` (`rank / 25`), `adjacent_gap_m` (live Lane 2 gap), `has_app_alert` (C-V2X adoption), `driver_trait` (reaction profile), `siren_loudness_db`.
+* **Training Dataset & Calibration:** Trained on **200,000 scenarios** (`61.0%` Yielded / `39.0%` Blockers) incorporating lognormal perception-reaction latency, driver traits, and cooperative `-1.2 m/s^2` Lane 2 gap creation, with a **70% / 15% / 15%** Train/Val/Test split, `ReduceLROnPlateau`, and best validation checkpoint saving (early stopping at epoch 54):
+  * **Test Accuracy:** **`88.41%`** | **Precision:** `88.36%` | **Recall:** **`93.31%`** | **F1-Score:** `0.9077`
+  * **Test AUC-ROC:** **`0.9185`** | **Test Brier Score (Calibration):** **`0.0923`**
+* **Client-Side Browser Deployment:** `export_weights.py` mathematically folds `BatchNorm1d` parameters into the `Linear` layers and exports `model_weights.json` for zero-dependency WebGL matrix inference inside [`cchlp_digital_twin/index.html`](./cchlp_digital_twin/index.html).
 
-### 5.1 Audited 50-Seed Monte Carlo Benchmark Results
-Evaluated along a **3.2 km arterial corridor with 5 signalized junctions**, an EV cruise speed of $72\,	ext{km/h}$ ($20\,	ext{m/s}$), and non-deterministic traffic arrivals across 50 pinned seeds:
+### 5.2 Two-Tier Microscopic Traffic Validation (Eclipse SUMO `1.29.0` + TraCI)
+* **Tier 1 (Scientific Ground Truth):** Headless microscopic simulation in **Eclipse SUMO `1.29.0`** via the **TraCI** Python API with **IDM** car-following (`tau=1.2s`) and **SL2015** continuous sublane lateral physics (`lateral-resolution="0.8"`).
+* **Tier 2 (Real-Time Cyber-Physical Twin):** Three.js / WebGL 3D intersection & NEMA TS2 cabinet simulator with interactive fault injection.
 
-| Preemption Controller Architecture | EV Travel Time (s) | Emergency Braking Episodes | Complete EV Stops ($0\,	ext{km/h}$) | Stopline Clearance Violations | Non-Emergency Cross Delay (s/veh) | Preemption Duration (s) |
+#### Live Coupled SUMO `1.29.0` + PyTorch MLP TraCI Verification (8 Queued Cars, `corridor.sumocfg`)
+| Controller | Stopline Transit Time | Stopline Speed | Braking Episodes (`a < -2.5`) | Clearance Violations (`< 5m`) | Completed Merges (`L0 -> L1`) | Cross-Street Recovery |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Baseline (Static 300m Trigger)** | `26.00 s` | `39.7 km/h` | `2` | `27` | `0` | `5.57 s` avg wait |
+| **CC-HLP (TraCI + PyTorch MLP)** | **`20.20 s`** | **`83.6 km/h`** | **`1`** | **`0`** | **`3`** (`N_crit = 5` flushed) | **`9.07 s`** *(restored at `29.9s`)* |
+
+#### Audited 50-Seed Monte Carlo Benchmark (3.2 km Corridor, 5 Signalized Junctions, 72 km/h EV)
+
+| Preemption Controller Architecture | EV Travel Time (s) | Emergency Braking Episodes | Complete EV Stops (`0 km/h`) | Stopline Clearance Violations | Non-Emergency Cross Delay (s/veh) | Preemption Duration (s) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **1. Fixed-Distance Static Trigger (300m)** | 220.21 s | 4.98 | 4.40 | 4.80 | 56.82 s | 144.97 s |
 | **2. Queue-Discharge Estimator (Obrusnik 2020)** | 172.12 s | 5.00 | 0.12 | 0.78 | 56.94 s | 144.92 s |
 | **3. Reactive Sensor Observer (2s Polling)** | 165.06 s | 3.52 | 0.00 | 0.68 | 43.27 s | 111.10 s |
 | **4. CC-HLP Dual-Action (Proposed Architecture)** | **161.42 s** | **1.62** | **0.00** | **0.02 (-98%)** | **47.44 s** | **122.05 s** |
-
-### Key Benchmark Findings:
-1. **Zero Complete Stops ($0.00$)**: CC-HLP completely eliminates the standing queue deadlock. The ambulance never decelerates to a full stop.
-2. **$98\%$ Reduction in Clearance Violations**: Down from $4.80$ violations per run in the static baseline to $0.02$ in CC-HLP.
-3. **Transit Time Savings**: Delivers a **$58.8$-second transit reduction** over the static 300m baseline across the 3.2 km corridor.
-4. **Controlled Cross Delay**: Bounded at $47.44\,	ext{s/veh}$, preventing secondary arterial gridlock.
 
 ---
 
@@ -218,10 +286,11 @@ Evaluated along a **3.2 km arterial corridor with 5 signalized junctions**, an E
 | **Mobile & Web App** | **Flutter 3.x / Dart 3.x** | Unified cross-platform client for Hospital, Ambulance Driver, and Citizen portals. |
 | **Backend & Database** | **Supabase (PostgreSQL)** | Low-latency Realtime database, Row-Level Security (RLS), and authentication. |
 | **Cloud Hosting & Push** | **Firebase Hosting & FCM** | Global CDN for web distribution and high-priority silent background wake-up notifications. |
-| **3D Digital Twin Engine** | **Three.js / WebGL** | Real-time procedural 3D corridor, NEMA cabinet, and vehicle physics visualization. |
-| **Microscopic Traffic Sim** | **Eclipse SUMO & TraCI** | Gold-standard microscopic traffic simulation with IDM car-following and TraCI control. |
-| **Stochastic Optimization** | **Python (NumPy, SciPy)** | Poisson-Binomial FFT solver for real-time chance-constrained preemption calculation. |
-| **Hardware Emulation** | **NEMA TS2 / MMU-16LE** | Software emulation of 153.6k SDLC bus, conflict monitor, and 800ms watchdog circuits. |
+| **ML & Optimization** | **PyTorch, NumPy, SciPy** | `DriverYieldingMLP` training/calibration + Poisson-Binomial quantile solver. |
+| **3D Digital Twin Engine** | **Three.js / WebGL** | Procedural 3D intersection, NEMA cabinet rack, vehicle physics, and live neural inference. |
+| **Microscopic Traffic Sim** | **Eclipse SUMO `1.29.0` & TraCI** | IDM + SL2015 sublane traffic simulation driven live by PyTorch TraCI controller. |
+| **Embedded Hardware HIL** | **Raspberry Pi 5, ESP32, u-blox GPS** | Edge controller daemon, 10 Hz OBU telemetry, 2500 Vrms optocoupler relay board. |
+| **Signal & Radio Standards** | **NEMA TS2, MMU-16LE, C-V2X** | 153.6 kbps SDLC BIU bus, `<= 450 ms` conflict interlock, `<= 800 ms` watchdog, 5.9 GHz CAM. |
 | **Geospatial & Navigation** | **Geolocator & OSRM** | Hardware GPS navigation (`distanceFilter: 1m`) and dynamic route geometry decoding. |
 
 ---
@@ -230,22 +299,32 @@ Evaluated along a **3.2 km arterial corridor with 5 signalized junctions**, an E
 
 ```
 green_corridor/
-├── cchlp_digital_twin/                  # CC-HLP 3D Cyber-Physical Digital Twin
-│   ├── index.html                       # Standalone Three.js 3D simulator & Neumorphic HUD
-│   ├── cchlp_math_engine.py             # Analytical Poisson-Binomial characteristic solver
-│   └── cchlp_dataset.csv                # Calibrated driver reaction and yielding dataset
-├── sumo_simulation/                     # Eclipse SUMO Microscopic TraCI Suite
+├── cchlp_digital_twin/                  # CC-HLP 3D Digital Twin & PyTorch Pipeline
+│   ├── index.html                       # Standalone Three.js 3D simulator & NEMA cabinet UI
+│   ├── start_demo.py                    # Local HTTP demo launcher (port 8090)
+│   ├── cchlp_math_engine.py             # Analytical Poisson-Binomial quantile solver
+│   ├── generate_dataset.py              # 200k-sample calibrated traffic encounter generator
+│   ├── train_model.py                   # PyTorch MLP training + Brier calibration + checkpointing
+│   ├── export_weights.py                # BatchNorm-folding exporter to model_weights.json
+│   ├── test_inference.py                # 5 canonical scenario verification tests
+│   ├── stress_test_unseen_values.py     # Arbitrary unseen floating-point generalization test
+│   ├── driver_yielding_dataset.csv      # 200,000 generated training/test encounters
+│   ├── driver_yielding_model.pth        # Trained best-checkpoint PyTorch state dict
+│   ├── model_weights.json               # Folded weights loaded by Three.js browser inference
+│   └── scaler_params.json               # Feature standardization means & stds
+├── sumo_simulation/                     # Eclipse SUMO 1.29.0 Microscopic TraCI Suite
 │   ├── corridor.nod.xml                 # Geometric junction nodes
-│   ├── corridor.edg.xml                 # 2-lane mainline arterial & cross streets
-│   ├── corridor.con.xml                 # Lane connections and signal phase mapping
-│   ├── corridor.net.xml                 # Compiled SUMO road network
-│   ├── corridor.rou.xml                 # Vehicle routes (IDM civilian + emergency EV)
-│   ├── corridor.sumocfg                 # Master SUMO configuration (0.1s time-step)
-│   ├── run_cchlp_traci.py               # TraCI Python preemption controller
-│   └── sumo_cchlp_benchmark_output.csv  # Output benchmark metrics
-├── docs/                                # GitHub Pages Deployment Root
-│   ├── index.html                       # Production mirror of CC-HLP 3D Digital Twin
-│   ├── cchlp_dataset.csv                # Dataset for web runtime
+│   ├── corridor.edg.xml                 # 2-lane arterial mainline & cross streets
+│   ├── corridor.con.xml                 # Uncompiled lane connection topology
+│   ├── corridor.net.xml                 # netconvert-compiled SUMO road network
+│   ├── corridor.rou.xml                 # IDM + SL2015 vehicle flows & priority ambulance
+│   ├── corridor.sumocfg                 # Master SUMO config (0.1s step, 0.8m lateral res)
+│   ├── run_cchlp_traci.py               # Real TraCI + PyTorch MLP preemption controller
+│   └── sumo_cchlp_benchmark_output.csv  # Head-to-head CC-HLP vs Baseline SUMO metrics
+├── docs/                                # GitHub Pages Deployment Mirror
+│   ├── index.html                       # Mirrored CC-HLP 3D Digital Twin
+│   ├── model_weights.json               # Mirrored neural network weights
+│   ├── scaler_params.json               # Mirrored feature scaler
 │   └── .nojekyll                        # GitHub Pages static asset bypass
 ├── lib/                                 # Green Corridor Flutter Application
 │   ├── main.dart                        # Entry point, Supabase & FCM initialization
@@ -266,6 +345,7 @@ green_corridor/
 │   │   └── super_admin_dashboard.dart   # City-wide corridor oversight console
 │   └── theme/
 │       └── app_theme.dart               # Theme tokens, emergency gradients, color palettes
+├── HARDWARE_PROTOTYPE_AND_PATENT_PROCESS_GUIDE.md # Full BOM, GPIO wiring, daemon & IPO patent guide
 ├── PROJECT_ONE_PAGER.pdf                # Academic Research Dossier & Benchmark Handout (1-Page A4)
 ├── PROJECT_ONE_PAGER.html               # Web view of the project dossier
 ├── firebase.json                        # Firebase hosting configuration (multi-route)
@@ -278,46 +358,40 @@ green_corridor/
 
 ### 1. Run the Green Corridor Flutter App
 ```bash
-# Clone the repository
 git clone https://github.com/himanshu-1629/Green-corridor-CC-HLP-.git
 cd green_corridor
-
-# Install Flutter dependencies
 flutter pub get
-
-# Run on Web (Chrome)
 flutter run -d chrome
-
-# Build Release APK for Android
-flutter build apk --release
-# Output: build/app/outputs/flutter-apk/app-release.apk
+# Build Release APK: flutter build apk --release
 ```
 
 ### 2. Run the CC-HLP 3D Digital Twin Locally
 ```bash
-# Start a local HTTP server in the digital twin directory
-python3 -m http.server 8090 --directory cchlp_digital_twin
-
-# Open in your browser:
-# http://localhost:8090
+python3 cchlp_digital_twin/start_demo.py
+# Opens http://localhost:8090 automatically
 ```
 
-### 3. Run the SUMO TraCI Microscopic Benchmark
+### 3. Re-Train & Verify the PyTorch Model
 ```bash
-# Run the TraCI benchmark (includes native kinematic emulator, runs on any machine)
-python3 sumo_simulation/run_cchlp_traci.py
-
-# (Optional) Run with SUMO GUI if Eclipse SUMO is installed:
-sumo-gui -c sumo_simulation/corridor.sumocfg
+python3 cchlp_digital_twin/generate_dataset.py
+python3 cchlp_digital_twin/train_model.py
+python3 cchlp_digital_twin/test_inference.py
+python3 cchlp_digital_twin/stress_test_unseen_values.py
+python3 cchlp_digital_twin/export_weights.py
 ```
 
-### 4. Generate the 1-Page Academic PDF Handout
+### 4. Run Real Eclipse SUMO + TraCI Benchmark
+```bash
+pip3 install eclipse-sumo traci sumolib
+python3 sumo_simulation/run_cchlp_traci.py
+# Output metrics written to sumo_simulation/sumo_cchlp_benchmark_output.csv
+```
+
+### 5. Generate the 1-Page Academic PDF Handout
 ```bash
 python3 scratch/generate_one_pager.py
 # Outputs: PROJECT_ONE_PAGER.pdf (strictly 1 single A4 page)
 ```
-
----
 
 ## 📄 9. Project Dossier & Internship Deliverables
 
